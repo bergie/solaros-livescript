@@ -105,7 +105,7 @@ and MP3 files on firmware with the corresponding codecs.
 | `int touchWidth()`, `int touchHeight()` | the size of the touch coordinates (the screen's, once `enableGraphicMode()` has run; 800 x 480 before), to place zones whatever the display |
 | `void swapColorBytes(int on)` | 1 makes `color565()` and `hsv2()` return high-byte-first pixels. It also selects high-byte-first pixels for `enableGraphicMode()`. Set 0 to restore the defaults |
 | `int loadFile(char *name, uint8_t *buffer, int max)` | read up to `max` bytes into `buffer`. A bare filename resolves next to the running `.sc` or `.bin`. Returns the number of bytes read or -1 on error |
-| `int plumb(char *message)`, `int plumbAvailable()` | hand a message to the shell's plumb dispatcher (below): 1 when the dispatcher takes the message, 0 when the service is absent or the message is empty or over the 2048-byte cap |
+| `int plumb(char *message)`, `int plumbAvailable()` | hand a message to the plumb dispatcher (below): 1 when the dispatcher takes the message, 0 when the service is absent, the message is empty, over the 2048-byte cap, or carries a header the dispatcher cannot receive |
 | `int argc`, `int arg(int i)`, `float argf(int i)`, `char *argstr(int i)` | the script's arguments, as in `livescript run game.sc 1` |
 | `uint8_t *wad`, `int wadLoaded`, `int wadFind(char *name)`, `int wadSprite(char *prefix, int frame, int angle)` | load the PWAD or IWAD next to the script before `main()`. `game.sc`, `game.bin`, and, since 0.8.1, Playground's cached `game.sc.playground.bin` load `game.wad`. `wadFind()` returns where a lump starts in `wad[]`, or -1 |
 | `void setResolution(r)` with `M800x480`, `M400x240`, `M266x160`, `M200x120`, `M160x96` or `W400x240` | solarOSmatouch's resolutions: a pixel size, or 400x240 centred on the panel at one panel pixel each |
@@ -218,14 +218,14 @@ Wi-Fi on first (`wifi on`). TCP, TLS and UDP require the firmware's
 
 ### Plumb
 
-Through SolarOS's plumb service: the script hands content to other apps instead of opening it itself. `plumb()` posts one message in the `/.plumb` grammar: `key:value` headers, an optional blank line, then an optional body, at most 2048 bytes.
+Through SolarOS's plumb service: the script hands content to other apps instead of opening it itself. `plumb()` posts one message in the plumb grammar (the `sys/plumb` message shape, SPEC.md §2.3): `key:value` headers, an optional blank line, then an optional body, at most 2048 bytes.
 
 ```c
-plumb("to: edit\npath: notes/todo.md\nline: 32\n");
+plumb("to: edit\npath: notes/todo.md\nline: 32\nfocus: yes\n");
 plumb("url: mailto:someone@example.net\n\nSee the attached log.\n");
 ```
 
-The dispatcher resolves the destination through `/.plumb/routes` and `/.plumb/targets`: the `to:` address, a `url:` scheme, or the `path:` extension. A relative `path:` resolves next to the running `.sc` or `.bin` (the dispatcher receives it as `wdir`), as `loadFile()` finds files; an absolute path passes as it is. The message goes out without taking the display; write `focus: yes` in the message when the target should come up now. The sender is the script's name without its `.sc` or `.bin`, lowercased: `pinger.sc` posts as `pinger`. `plumb()` reports that the dispatcher took the message, not that the target opened it; the routing outcome lands in `/.plumb/log`. Without the service, `plumbAvailable()` gives 0, `plumb()` gives 0, and the script continues standalone.
+The dispatcher resolves the destination through its configured routes and targets: the `to:` address first, then a `url:` scheme, then the `path:` extension. The request carries the headers `to`, `url`, `path`, `wdir`, `cursor`, `line`, `col`, and `focus`. Any other header, or a repeated one, makes `plumb()` return 0 without posting: the dispatcher rejects what its request cannot carry, it does not trim it. A relative `path:` resolves next to the running `.sc` or `.bin` (the request carries the script's directory as `wdir`), as `loadFile()` finds files; an absolute path passes as it is. A message to a target with an open-file directory stages without taking the display, and the target consumes it at its next activation. A target that launches by command line, like the default `edit` route, needs `focus: yes` in the message, and the request then comes up with the content as its arguments. `plumb()` reports 1 when the dispatcher delivered the message, and 0 when the service is absent, the message is empty or over the cap, or the dispatcher drops it as unresolvable, busy, or malformed. Delivery reports the handoff, not the target's own load error. Without the service, `plumbAvailable()` gives 0, `plumb()` gives 0, and the script continues standalone.
 
 [plumb.sc](examples/plumb.sc) hands its own file to the editor.
 

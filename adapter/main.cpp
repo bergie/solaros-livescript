@@ -655,18 +655,21 @@ static int scriptLoadFile(const char *name, uint8_t *buffer, int max)
 // ---- plumb ----
 //
 // Handing content to other apps (SolarOS's plumb service): the script posts
-// one message in the /.plumb grammar and the shell's dispatcher routes it to
-// the target's open file or command line. The message is built in plumb.h.
+// one message in the plumb grammar and plumb.h translates it into the typed
+// request of the native dispatch ABI, whose dispatcher routes it to the
+// target's open file or command line.
 
 static int scriptPlumbAvailable(void)
 {
     return ls.plumb != NULL && ls.plumb->dispatch != NULL ? 1 : 0;
 }
 
-// post the message as the script's sender: 1 when the dispatcher accepted
-// it, 0 when the service is absent or the message is empty or over the cap.
-// Delivery is asynchronous: the dispatcher stages the drop, wakes its
-// consumer, and logs the routing outcome there.
+// post the message: 1 when the dispatcher delivered it, 0 when the service
+// is absent or the message is empty, over the cap, or carries what the
+// native request cannot: the dispatcher rejects, never sanitizes. Delivery
+// is asynchronous to the target: the dispatcher stages the open request or
+// launches the recipient, and the target reports its own load or startup
+// error there.
 static int scriptPlumb(const char *message)
 {
     livescriptStopIfRequested();
@@ -675,15 +678,24 @@ static int scriptPlumb(const char *message)
     char *posted = (char *)malloc(PLUMB_MESSAGE_MAX + 1);
     if (posted == NULL)
         return 0;
-    const size_t length = plumbBuild(scriptPath, message, posted, PLUMB_MESSAGE_MAX + 1);
-    const solar_os_native_plumb_request_v1_t request = {
-        .body = posted,
-        .body_length = length,
-    };
-    solar_os_native_plumb_result_v1_t result;
-    const int status = length != 0 &&
-        ls.plumb->dispatch(&request, &result) == SOLAR_OS_NATIVE_OK &&
-        result.verdict == 0 ? 1 : 0; /* verdict 0 = delivered */
+    plumbRequest request;
+    int status = 0;
+    if (plumbParseRequest(scriptPath, message, posted, PLUMB_MESSAGE_MAX + 1, &request))
+    {
+        const solar_os_native_plumb_request_v1_t native = {
+            .to = request.to,
+            .url = request.url,
+            .path = request.path,
+            .wdir = request.wdir,
+            .position = request.position[0] != 0 ? request.position : NULL,
+            .body = request.body,
+            .body_length = request.bodyLength,
+            .focus = request.focus,
+        };
+        solar_os_native_plumb_result_v1_t result;
+        status = ls.plumb->dispatch(&native, &result) == SOLAR_OS_NATIVE_OK &&
+            result.verdict == 0 ? 1 : 0; /* verdict 0 = delivered */
+    }
     free(posted);
     return status;
 }
